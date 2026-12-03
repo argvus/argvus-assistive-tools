@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "id": "ocr.region",
+      "category": "screenshots",
+      "description_key": "keybindings.action.ocr_region",
+      "keys": "SUPER + CTRL + Print",
+      "action": "argvus ocr"
+    },
+    {
+      "id": "dictation.toggle",
+      "category": "applications",
+      "description_key": "keybindings.action.dictation_toggle",
+      "keys": "SUPER + CTRL + D",
+      "action": "argvus dictation toggle"
+    },
+    {
+      "id": "screen_reader.toggle",
+      "category": "applications",
+      "description_key": "keybindings.action.screen_reader_toggle",
+      "keys": "SUPER + CTRL + S",
+      "action": "argvus screen-reader toggle"
+    }
+  ]
+}

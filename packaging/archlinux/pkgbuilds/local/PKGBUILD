@@ -1,0 +1,37 @@
+# Maintainer: William C. Canin
+pkgname=argvus-assistive-tools
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Optional ARGVUS accessibility and text tools"
+arch=('any')
+url="https://github.com/argvus/argvus-assistive-tools"
+license=('GPL-3.0-only' 'MIT')
+depends=('argvus' 'orca' 'whisper-cpp' 'pipewire-audio' 'pipewire-pulse' 'libpulse' 'tesseract' 'tesseract-data-eng' 'tesseract-data-por' 'grim' 'slurp')
+options=('!debug')
+source=(
+  "${pkgname}-${pkgver}.tar.gz"
+	'ggml-base-q5_1.bin::https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base-q5_1.bin'
+	'WHISPER-MODEL-LICENSE::https://raw.githubusercontent.com/openai/whisper/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE'
+)
+noextract=('ggml-base-q5_1.bin')
+sha256sums=(
+	'SKIP'
+	'422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898'
+	'b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d'
+)
+
+# shellcheck disable=SC1091
+_functions_file="${startdir:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}/../common/functions.sh"
+. "$_functions_file"
+
+prepare() {
+  arch_normalize_source_tree
+}
+
+check() {
+  arch_check_assistive_payload
+}
+
+package() {
+  arch_package_assistive_payload
+}
