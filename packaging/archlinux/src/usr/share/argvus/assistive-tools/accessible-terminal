@@ -1,0 +1,213 @@
+#!/usr/bin/python
+"""VTE window for ARGVUS terminal applications and their AT-SPI announcements."""
+
+import math
+import os
+import socket
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Vte", "3.91")
+gi.require_version("GdkWayland", "4.0")
+from gi.repository import Gdk, GdkWayland, Gio, GLib, GLibUnix, Gtk, Pango, Vte
+
+
+ORCA_SERVICE = "org.gnome.Orca1.Service"
+ORCA_SPEECH_PATH = "/org/gnome/Orca1/Service/SpeechManager"
+ORCA_SPEECH_INTERFACE = "org.gnome.Orca1.SpeechManager"
+
+
+def read_terminal_style(path, depth=0):
+    """Read visual settings in Kitty include order."""
+    if depth >= 12:
+        return {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return {}
+
+    style = {}
+    for line in lines:
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) != 2 or parts[0].startswith("#"):
+            continue
+        key, value = parts
+        if key == "include":
+            try:
+                included = Path(os.path.expandvars(value)).expanduser()
+            except RuntimeError:
+                continue
+            style.update(read_terminal_style(path.parent / included, depth + 1))
+        else:
+            style[key] = value
+    return style
+
+
+def apply_style(window, terminal, style):
+    def color(key):
+        value = Gdk.RGBA()
+        return value if value.parse(style.get(key, "")) else None
+
+    def number(key, default, minimum, maximum):
+        try:
+            value = float(style.get(key, default))
+        except ValueError:
+            return default
+        return value if math.isfinite(value) and minimum <= value <= maximum else default
+
+    foreground, background = color("foreground"), color("background")
+    palette = [color(f"color{index}") for index in range(16)]
+    palette = palette if all(palette) else palette[:8] if all(palette[:8]) else []
+    if background is not None:
+        background.alpha = number("background_opacity", 1.0, 0.0, 1.0)
+        if background.alpha < 1.0:
+            window.add_css_class("argvus-accessible-terminal")
+            css = Gtk.CssProvider()
+            css.load_from_string(".argvus-accessible-terminal { background: transparent; }")
+            Gtk.StyleContext.add_provider_for_display(
+                window.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+    if foreground is not None or background is not None or palette:
+        terminal.set_colors(foreground, background, palette)
+    terminal.set_color_cursor(color("cursor"))
+    terminal.set_color_cursor_foreground(color("cursor_text_color"))
+    terminal.set_color_highlight(color("selection_background"))
+    terminal.set_color_highlight_foreground(color("selection_foreground"))
+    if "font_family" in style or "font_size" in style:
+        current = terminal.get_font()
+        font = current.copy() if current else Pango.FontDescription.from_string("Monospace 11")
+        family = style.get("font_family")
+        if family and family != "auto":
+            font.set_family(family)
+        size = number("font_size", font.get_size() / Pango.SCALE, 1, 96)
+        font.set_size(round(size * Pango.SCALE))
+        terminal.set_font(font)
+
+
+def main(window_class, title, command):
+    GLib.set_prgname(window_class)
+    os.environ.setdefault("GTK_A11Y", "atspi")
+    app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+    exit_code = 1
+    style_path = os.environ.pop("ARGVUS_ACCESSIBLE_TERMINAL_STYLE", "")
+    style = read_terminal_style(Path(style_path)) if style_path else {}
+    with TemporaryDirectory(prefix="argvus-tui-", dir=os.environ.get("XDG_RUNTIME_DIR")) as directory:
+        address = os.path.join(directory, "speech")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver:
+            receiver.bind(address)
+            receiver.setblocking(False)
+
+            def activate(application):
+                window = Gtk.ApplicationWindow(application=application, title=title)
+                window.set_default_size(960, 680)
+                terminal = Vte.Terminal()
+                terminal.set_enable_a11y(True)
+                terminal.set_scrollback_lines(10000)
+                window.set_child(terminal)
+                apply_style(window, terminal, style)
+
+                def realize(widget):
+                    surface = widget.get_surface()
+                    if isinstance(surface, GdkWayland.WaylandToplevel):
+                        surface.set_application_id(window_class)
+
+                pending = ""
+                closing = False
+
+                def close(code):
+                    nonlocal pending, closing, exit_code
+                    if closing:
+                        return
+                    closing = True
+                    pending = ""
+                    exit_code = code
+                    if not window.is_active():
+                        application.quit()
+                        return
+
+                    def interrupted(connection, result):
+                        try:
+                            connection.call_finish(result)
+                        except GLib.Error:
+                            pass
+                        application.quit()
+
+                    try:
+                        connection = Gio.bus_get_sync(Gio.BusType.SESSION)
+                        connection.call(
+                            ORCA_SERVICE, ORCA_SPEECH_PATH, ORCA_SPEECH_INTERFACE,
+                            "InterruptSpeech", GLib.Variant("(b)", (False,)),
+                            None, Gio.DBusCallFlags.NO_AUTO_START, 200, None, interrupted,
+                        )
+                    except GLib.Error:
+                        application.quit()
+
+                def close_requested(_window):
+                    close(0)
+                    return True
+
+                def child_exited(_terminal, status):
+                    code = os.waitstatus_to_exitcode(status)
+                    close(code if code >= 0 else 128 - code)
+
+                def spawned(_terminal, _pid, error, _data=None):
+                    if error is not None:
+                        print(error.message, file=sys.stderr)
+                        close(1)
+
+                def announce_pending(*_args):
+                    nonlocal pending
+                    if pending and not closing and window.is_active():
+                        terminal.announce(pending, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+                        pending = ""
+
+                def announce(_fd, _condition, _data=None):
+                    nonlocal pending
+                    try:
+                        message = receiver.recv(4096).decode("utf-8", errors="replace").strip()
+                    except BlockingIOError:
+                        return GLib.SOURCE_CONTINUE
+                    if message and not closing:
+                        pending = message
+                        announce_pending()
+                    return GLib.SOURCE_CONTINUE
+
+                window.connect("realize", realize)
+                window.connect("close-request", close_requested)
+                window.connect("notify::is-active", announce_pending)
+                def refresh_initial_text(widget):
+                    # A resize can consume VTE's first accessibility snapshot.
+                    widget.disconnect(initial_contents)
+
+                    def publish():
+                        widget.emit("contents-changed")
+                        return GLib.SOURCE_REMOVE
+
+                    GLib.idle_add(publish)
+
+                initial_contents = terminal.connect("contents-changed", refresh_initial_text)
+                terminal.connect("child-exited", child_exited)
+                GLibUnix.fd_add_full(
+                    GLib.PRIORITY_DEFAULT, receiver.fileno(), GLib.IOCondition.IN, announce
+                )
+                env = dict(os.environ, ARGVUS_ACCESSIBLE_TUI_SOCKET=address)
+                window.present()
+                terminal.grab_focus()
+                terminal.spawn_async(
+                    Vte.PtyFlags.DEFAULT, os.getcwd(), command,
+                    [f"{key}={value}" for key, value in env.items()],
+                    GLib.SpawnFlags.SEARCH_PATH, None, None, -1, None, spawned, None,
+                )
+
+            app.connect("activate", activate)
+            app.run([])
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3:]) if len(sys.argv) >= 4 else 64)
