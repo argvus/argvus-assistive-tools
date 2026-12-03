@@ -8,3 +8,5 @@ Use `make validate` and `make build` for packaging checks.
 
 With the ARGVUS screen reader active, newly opened ARGVUS terminal apps use the GTK/VTE terminal. Select it explicitly with `argvus tui-terminal --term accessible -- COMMAND`.
 The accessible terminal uses the ARGVUS terminal profile for its colors, font and background opacity. Closing its focused window stops the current Orca speech, so the reader can continue in the next window.
+
+[Troubleshooting](docs/en/troubleshooting.md) · [Solução de problemas](docs/pt-br/troubleshooting.md)
