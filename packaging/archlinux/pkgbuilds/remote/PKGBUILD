@@ -1,6 +1,6 @@
 # Maintainer: William C. Canin
 pkgname=argvus-assistive-tools
-pkgver=0.1.0
+pkgver=0.0.0
 pkgrel=1
 pkgdesc="Optional ARGVUS accessibility and text tools"
 arch=('any')
