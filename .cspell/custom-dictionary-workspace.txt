@@ -47,3 +47,4 @@ mapfile
 verifysource
 orbitbits
 ORBITBITS
+checkdepends
